@@ -28,7 +28,9 @@ public sealed partial class ProjectionController
     [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref PT p);
     [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr h, PT p, uint flags);
     [DllImport("user32.dll")] private static extern uint GetDoubleClickTime();
-    [DllImport("user32.dll")] private static extern int ToUnicode(uint vk, uint scan, byte[] state, [Out] char[] buf, int size, uint flags);
+    // CharSet.Unicode is required: without it .NET hands Windows a 1-byte-per-char buffer and ToUnicode writes 2-byte
+    // chars into it, corrupting the heap (the app died with 0xC0000374 after typing in a frame).
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ToUnicode(uint vk, uint scan, byte[] state, [Out] char[] buf, int size, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
 

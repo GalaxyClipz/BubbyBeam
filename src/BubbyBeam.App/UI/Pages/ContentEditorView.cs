@@ -238,7 +238,7 @@ public sealed class ContentEditorView : UserControl, IDisposable
 
     private static string KindLabel(SourceKind? k) => k switch
     {
-        SourceKind.Image => "picture", SourceKind.Gif => "GIF", SourceKind.Video => "video", SourceKind.Window => "live window", _ => "test pattern",
+        SourceKind.Image => "picture", SourceKind.Gif => "GIF", SourceKind.Video => "video", SourceKind.Window => "live window", SourceKind.Effect => "effect", SourceKind.Clock => "clock", SourceKind.Model => "3D model", _ => "test pattern",
     };
 
     private static string ShapeLabel(SurfaceShape s) => s switch

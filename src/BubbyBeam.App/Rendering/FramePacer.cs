@@ -11,7 +11,7 @@ namespace BubbyBeam.App.Rendering;
 public sealed class FramePacer : IDisposable
 {
     private const uint CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x2, TIMER_ALL_ACCESS = 0x1F0003, INFINITE = 0xFFFFFFFF;
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateWaitableTimerExW(IntPtr attr, string? name, uint flags, uint access);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern IntPtr CreateWaitableTimerExW(IntPtr attr, string? name, uint flags, uint access);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetWaitableTimer(IntPtr h, ref long due, int periodMs, IntPtr cb, IntPtr arg, bool resume);
     [DllImport("kernel32.dll")] private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint ms);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
