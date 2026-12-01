@@ -1,0 +1,185 @@
+<UserControl x:Class="BubbyBeam.App.UI.Pages.MappingPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ctl="clr-namespace:BubbyBeam.App.UI.Controls">
+    <UserControl.Resources>
+        <Style x:Key="ToolIcon" TargetType="Path">
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+            <Setter Property="StrokeThickness" Value="2" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Stretch" Value="Uniform" />
+        </Style>
+        <Style x:Key="ToolCaption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="24,18,24,18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="ModeCutouts" AutomationProperties.Name="Cut-outs mode" Style="{StaticResource Nav}" GroupName="editmode" IsChecked="True" Width="150" Height="40" Checked="EditMode_Checked"
+                                 ToolTip="Black areas over furniture and objects.">
+                        <TextBlock Text="Cut-outs" FontWeight="SemiBold" />
+                    </RadioButton>
+                    <RadioButton x:Name="ModeContent" AutomationProperties.Name="Content mode" Style="{StaticResource Nav}" GroupName="editmode" Width="150" Height="40" Checked="EditMode_Checked"
+                                 ToolTip="Pictures and test patterns placed anywhere on the projector, with perspective and bending.">
+                        <TextBlock Text="Content" FontWeight="SemiBold" />
+                    </RadioButton>
+                </StackPanel>
+                <TextBlock Text="Desktop Mapping" Style="{StaticResource H1}" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource MutedText}" Margin="0,0,0,12"
+                       Text="Your real Windows desktop stays on the projector. Draw black cut-outs over the desk, monitors and anything else so nothing gets projected onto them." />
+            <ItemsControl x:Name="Steps" Margin="0,0,0,12">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+        </StackPanel>
+
+        <ContentControl x:Name="ContentHost" Grid.Row="1" Focusable="False" Visibility="Collapsed" />
+        <Grid x:Name="CutoutBody" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="350" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Tools -->
+            <StackPanel Margin="0,0,14,0">
+                <RadioButton x:Name="ToolSelect" AutomationProperties.Name="Select tool" Style="{StaticResource Tool}" GroupName="tool" Tag="Select" Checked="Tool_Checked" IsChecked="True" ToolTip="Select, move, resize and rotate cut-outs (V)">
+                    <StackPanel><Path Style="{StaticResource ToolIcon}" Data="M4,2 L4,20 L9,15 L12,22 L15,21 L12,14 L19,14 Z" /><TextBlock Text="Select" Style="{StaticResource ToolCaption}" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ToolRect" AutomationProperties.Name="Box tool" Style="{StaticResource Tool}" GroupName="tool" Tag="Rectangle" Checked="Tool_Checked" ToolTip="Box cut-out — best for desks and monitors (R)">
+                    <StackPanel><Path Style="{StaticResource ToolIcon}" Data="M3,5 H21 V19 H3 Z" /><TextBlock Text="Box" Style="{StaticResource ToolCaption}" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ToolEllipse" AutomationProperties.Name="Oval tool" Style="{StaticResource Tool}" GroupName="tool" Tag="Ellipse" Checked="Tool_Checked" ToolTip="Oval cut-out — lamps, clocks, round things (E)">
+                    <StackPanel><Path Style="{StaticResource ToolIcon}" Data="M12,5 A9,7 0 1 1 11.99,5 Z" /><TextBlock Text="Oval" Style="{StaticResource ToolCaption}" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ToolPolygon" AutomationProperties.Name="Points tool" Style="{StaticResource Tool}" GroupName="tool" Tag="Polygon" Checked="Tool_Checked" ToolTip="Click around corners — for odd shapes (P)">
+                    <StackPanel><Path Style="{StaticResource ToolIcon}" Data="M3,18 L8,4 L20,8 L17,20 Z" /><TextBlock Text="Points" Style="{StaticResource ToolCaption}" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="ToolFreehand" AutomationProperties.Name="Trace tool" Style="{StaticResource Tool}" GroupName="tool" Tag="Freehand" Checked="Tool_Checked" ToolTip="Trace around an object with the mouse (F)">
+                    <StackPanel><Path Style="{StaticResource ToolIcon}" Data="M3,15 C6,5 10,22 13,11 S19,6 21,12" /><TextBlock Text="Trace" Style="{StaticResource ToolCaption}" /></StackPanel>
+                </RadioButton>
+            </StackPanel>
+
+            <!-- Canvas -->
+            <DockPanel Grid.Column="1">
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Padding="12,8" Margin="0,10,0,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <CheckBox x:Name="LivePreview" Style="{StaticResource Switch}" Content="Live preview" IsChecked="True" Margin="0,0,14,0"
+                                      Checked="LivePreview_Changed" Unchecked="LivePreview_Changed"
+                                      ToolTip="Shows what is on the projector screen right now (about once a second). Only runs while this page is open." />
+                            <Button x:Name="UndoButton" AutomationProperties.Name="Undo" Style="{StaticResource Small}" Click="Undo_Click" ToolTip="Undo (Ctrl+Z)" Margin="0,0,6,0">
+                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" FontSize="14" Text="&#xE7A7;" /><TextBlock Text="Undo" Margin="6,0,0,0" /></StackPanel>
+                            </Button>
+                            <Button x:Name="RedoButton" AutomationProperties.Name="Redo" Style="{StaticResource Small}" Click="Redo_Click" ToolTip="Redo (Ctrl+Y)">
+                                <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" FontSize="14" Text="&#xE7A6;" /><TextBlock Text="Redo" Margin="6,0,0,0" /></StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE946;" Foreground="{StaticResource Accent}" Margin="0,0,10,0" />
+                        <TextBlock x:Name="Hint" VerticalAlignment="Center" Style="{StaticResource MutedText}" />
+                    </DockPanel>
+                </Border>
+                <Border BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+                    <ctl:MaskCanvas x:Name="Editor" AutomationProperties.Name="Cut-out editor" />
+                </Border>
+            </DockPanel>
+
+            <!-- Side panel -->
+            <ScrollViewer Grid.Column="2" Margin="14,0,0,0" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="PROJECTOR" Style="{StaticResource Label}" />
+                            <ComboBox x:Name="DisplayCombo" AutomationProperties.Name="Projector display" SelectionChanged="DisplayCombo_SelectionChanged" DisplayMemberPath="DisplayLabel"
+                                      ToolTip="Choose the screen that is your projector. It stays a normal extended Windows display." />
+                            <TextBlock x:Name="DisplayInfoText" Style="{StaticResource MutedText}" FontSize="13" Margin="0,8,0,8" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Small}" Content="Which screen is which?" Click="Identify_Click" Margin="0,0,8,0"
+                                        ToolTip="Shows a big number on every screen for a few seconds." />
+                                <Button Style="{StaticResource Small}" Content="Refresh" Click="Refresh_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <DockPanel>
+                                <TextBlock x:Name="MaskCountText" Text="CUT-OUTS" Style="{StaticResource Label}" />
+                            </DockPanel>
+                            <TextBlock x:Name="EmptyText" Style="{StaticResource MutedText}" FontSize="13" Margin="0,0,0,8"
+                                       Text="No cut-outs yet. Pick Box on the left and drag over your desk in the picture." />
+                            <ListBox x:Name="MaskList" MaxHeight="260" SelectionChanged="MaskList_SelectionChanged" AllowDrop="True"
+                                     ToolTip="Drag a cut-out up or down to change which one is on top"
+                                     PreviewMouseLeftButtonDown="MaskList_PreviewDown" PreviewMouseMove="MaskList_PreviewMove" DragOver="MaskList_DragOver" Drop="MaskList_Drop" />
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button Style="{StaticResource Small}" Content="Forward" Click="MaskForward_Click" Margin="0,0,6,6" ToolTip="Move the selected cut-out up (in front)" />
+                                <Button Style="{StaticResource Small}" Content="Backward" Click="MaskBackward_Click" Margin="0,0,6,6" ToolTip="Move the selected cut-out down (behind)" />
+                                <Button x:Name="DuplicateButton" Style="{StaticResource Small}" Content="Duplicate" Click="Duplicate_Click" Margin="0,0,6,6" ToolTip="Copy the selected cut-out (Ctrl+D)" />
+                                <Button x:Name="DeleteButton" Style="{StaticResource DangerButton}" Padding="10,5" MinHeight="34" FontSize="14" Content="Delete" Click="Delete_Click" Margin="0,0,6,6" ToolTip="Delete the selected cut-out (Del)" />
+                                <Button x:Name="ClearButton" Style="{StaticResource Small}" Content="Remove all…" Click="Clear_Click" Margin="0,0,6,6" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="PropsCard" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="SELECTED CUT-OUT" Style="{StaticResource Label}" />
+                            <TextBlock Text="Name" FontSize="13" Style="{StaticResource MutedText}" />
+                            <TextBox x:Name="NameBox" Margin="0,4,0,12" LostKeyboardFocus="NameBox_Commit" KeyDown="NameBox_KeyDown" />
+                            <DockPanel>
+                                <TextBlock x:Name="FeatherValue" DockPanel.Dock="Right" FontSize="13" Style="{StaticResource MutedText}" />
+                                <TextBlock Text="Soft edge" FontSize="13" Style="{StaticResource MutedText}" ToolTip="Blurs the border so the cut-out blends in. 0 = sharp edge." />
+                            </DockPanel>
+                            <Slider x:Name="FeatherSlider" Minimum="0" Maximum="0.05" SmallChange="0.001" LargeChange="0.005" />
+                            <StackPanel x:Name="SmoothPanel">
+                                <DockPanel>
+                                    <TextBlock x:Name="SmoothValue" DockPanel.Dock="Right" FontSize="13" Style="{StaticResource MutedText}" />
+                                    <TextBlock Text="Smooth corners" FontSize="13" Style="{StaticResource MutedText}" />
+                                </DockPanel>
+                                <Slider x:Name="SmoothSlider" Minimum="0" Maximum="4" SmallChange="1" LargeChange="1" IsSnapToTickEnabled="True" TickFrequency="1" />
+                            </StackPanel>
+                            <StackPanel x:Name="RotatePanel">
+                                <DockPanel>
+                                    <TextBlock x:Name="RotateValue" DockPanel.Dock="Right" FontSize="13" Style="{StaticResource MutedText}" />
+                                    <TextBlock Text="Rotation" FontSize="13" Style="{StaticResource MutedText}" />
+                                </DockPanel>
+                                <Slider x:Name="RotateSlider" Minimum="0" Maximum="359" SmallChange="1" LargeChange="15" />
+                            </StackPanel>
+                            <StackPanel x:Name="AdvancedProps">
+                                <TextBlock Text="Group" FontSize="13" Style="{StaticResource MutedText}" />
+                                <ComboBox x:Name="GroupCombo" Margin="0,4,0,10" SelectionChanged="GroupCombo_SelectionChanged" DisplayMemberPath="Label" />
+                                <Button x:Name="ToPointsButton" Style="{StaticResource Small}" Content="Convert to editable points" Click="ToPoints_Click"
+                                        ToolTip="Turns a box or oval into a point shape so each corner can be moved separately." HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="GroupsCard" Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="GROUPS" Style="{StaticResource Label}" />
+                            <ListBox x:Name="GroupList" MaxHeight="180" />
+                            <DockPanel Margin="0,8,0,0">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="Add group" Click="AddGroup_Click" Margin="6,0,0,0" />
+                                <TextBox x:Name="NewGroupName" AutomationProperties.Name="New group name" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

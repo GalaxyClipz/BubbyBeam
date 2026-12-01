@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>BubbyBeam camera</title>
+<style>
+  :root { --bg:#060b16; --card:#0d1626; --line:#1d2d48; --cyan:#3fd8ff; --text:#e6f1ff; --muted:#8aa0bf; --warn:#ffcc66; --ok:#5dffa8; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#000; color:var(--text); font:16px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  video { position:fixed; inset:0; width:100%; height:100%; object-fit:contain; background:#000; }
+  .bar { position:fixed; left:0; right:0; padding:12px 16px; background:rgba(6,11,22,.82); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); }
+  .top { top:0; padding-top:max(12px, env(safe-area-inset-top)); }
+  .bottom { bottom:0; padding-bottom:max(14px, env(safe-area-inset-bottom)); text-align:center; }
+  .brand { color:var(--cyan); font-weight:700; letter-spacing:.08em; font-size:13px; }
+  #status { font-size:17px; margin-top:2px; }
+  #status.ok { color:var(--ok); } #status.warn { color:var(--warn); }
+  button { background:var(--cyan); color:#00131c; font-weight:700; border:0; border-radius:12px; padding:14px 22px; font-size:17px; }
+  .muted { color:var(--muted); font-size:14px; }
+  [hidden] { display:none !important; }
+  #flash { position:fixed; inset:0; border:4px solid var(--cyan); pointer-events:none; opacity:0; transition:opacity .25s; }
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<div id="flash"></div>
+<div class="bar top">
+  <div class="brand">BUBBYBEAM CALIBRATION</div>
+  <div id="status">Connecting…</div>
+</div>
+<div class="bar bottom">
+  <div id="startBox" hidden>
+    <button id="start" type="button">Start camera</button>
+    <p class="muted">Hold the phone sideways (landscape). Point it at the wall so the whole projected picture and a little wall around it are visible. Best from about 1 m to the side of the projector. Hold still while patterns are shown.</p>
+  </div>
+  <button id="wide" type="button" hidden>Wider view (0.5×)</button>
+  <div id="hint" class="muted">The camera picture is only sent to your PC on your home network and is not saved.</div>
+</div>
+<canvas id="c" hidden></canvas>
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var token = new URLSearchParams(location.hash.slice(1)).get("t");
+  if (token) history.replaceState(null, "", "/cam");            // keep the code out of the address bar and history
+  var resume = sessionStorage.getItem("bb-resume");
+  var video = document.getElementById("v"), canvas = document.getElementById("c");
+  var statusEl = document.getElementById("status"), startBox = document.getElementById("startBox");
+  var ws = null, stream = null, finished = false, retries = 0, wakeLock = null;
+
+  function status(text, cls) { statusEl.textContent = text; statusEl.className = cls || ""; }
+
+  function connect() {
+    if (finished) return;
+    if (!token && !resume) { status("Scan the QR code on your PC again.", "warn"); return; }
+    ws = new WebSocket("wss://" + location.host + "/ws");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = function () {
+      ws.send(JSON.stringify({ t: "hello", token: resume ? null : token, resume: resume, ua: navigator.userAgent.slice(0, 200) }));
+    };
+    ws.onmessage = function (ev) {
+      if (typeof ev.data !== "string") return;
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === "ok") {
+        retries = 0;
+        if (m.resume) { resume = m.resume; sessionStorage.setItem("bb-resume", resume); }
+        if (stream) status("Connected. Follow the steps on your PC.", "ok");
+        else { status("Connected. Tap Start camera.", "ok"); startBox.hidden = false; }
+      } else if (m.t === "err") {
+        finished = true; sessionStorage.removeItem("bb-resume"); stopCamera();
+        status(m.msg || "Refused by the PC.", "warn");
+      } else if (m.t === "grab") {
+        grab(m.id >>> 0, m.w | 0);
+      } else if (m.t === "status") {
+        status(String(m.msg || ""), "");
+      } else if (m.t === "done") {
+        finish("Done — you can close this page.");
+      }
+    };
+    ws.onclose = function () {
+      if (finished) return;
+      if (retries++ < 15) { status("Connection lost — reconnecting…", "warn"); setTimeout(connect, 2000); }
+      else status("Lost the connection to the PC. Press Calibrate on the PC again.", "warn");
+    };
+  }
+
+  var wideBtn = document.getElementById("wide"), wideId = null, usingWide = false;
+  wideBtn.addEventListener("click", function () {
+    if (!wideId) return;
+    usingWide = !usingWide;
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    startCamera(usingWide ? wideId : null);
+  });
+
+  // Ultra-wide back camera (iPhone 11 and later): lists after camera permission is given.
+  function findWide() {
+    if (!navigator.mediaDevices.enumerateDevices) return;
+    navigator.mediaDevices.enumerateDevices().then(function (list) {
+      list.forEach(function (d) { if (d.kind === "videoinput" && /ultra ?wide/i.test(d.label)) wideId = d.deviceId; });
+      if (wideId) { wideBtn.hidden = false; wideBtn.textContent = usingWide ? "Normal view (1×)" : "Wider view (0.5×)"; }
+    }, function () {});
+  }
+
+  function startCamera(deviceId) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      status("This browser cannot use the camera here. Use Safari on iPhone.", "warn"); return;
+    }
+    var v = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+    if (typeof deviceId === "string" && deviceId) v.deviceId = { exact: deviceId }; else v.facingMode = { ideal: "environment" };
+    navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: v
+    }).then(function (s) {
+      stream = s; video.srcObject = s; startBox.hidden = true;
+      status("Camera on. Hold the phone sideways and follow the steps on your PC.", "ok");
+      findWide();
+      if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { wakeLock = l; }, function () {});
+    }, function (e) {
+      status(e && e.name === "NotAllowedError" ? "Camera permission was denied. Allow it in Safari (aA › Website Settings › Camera) and reload." : "Could not start the camera: " + (e && e.message || e), "warn");
+    });
+  }
+
+  function grab(id, maxW) {
+    if (!ws || ws.readyState !== 1) return;
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!stream || !vw || !vh) { ws.send(JSON.stringify({ t: "nocam", id: id })); return; }
+    var scale = Math.min(1, (maxW > 0 ? maxW : 960) / Math.max(vw, vh));
+    canvas.width = Math.round(vw * scale); canvas.height = Math.round(vh * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(function (blob) {
+      if (!blob) return;
+      blob.arrayBuffer().then(function (buf) {
+        var out = new Uint8Array(4 + buf.byteLength);
+        new DataView(out.buffer).setUint32(0, id, true);
+        out.set(new Uint8Array(buf), 4);
+        if (ws && ws.readyState === 1) ws.send(out);
+      });
+    }, "image/jpeg", 0.85);
+    if (maxW >= 640) { var f = document.getElementById("flash"); f.style.opacity = 1; setTimeout(function () { f.style.opacity = 0; }, 150); }
+  }
+
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null; video.srcObject = null;
+    if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
+  }
+
+  function finish(text) {
+    finished = true; sessionStorage.removeItem("bb-resume"); stopCamera();
+    startBox.hidden = true; status(text, "ok");
+    if (ws) try { ws.close(); } catch (e) {}
+  }
+
+  document.getElementById("start").addEventListener("click", startCamera);
+  window.addEventListener("pagehide", stopCamera);
+  connect();
+})();
+</script>
+</body>
+</html>

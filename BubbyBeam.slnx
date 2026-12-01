@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BubbyBeam.App/BubbyBeam.App.csproj" />
+    <Project Path="src/BubbyBeam.Core/BubbyBeam.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BubbyBeam.App.Tests/BubbyBeam.App.Tests.csproj" />
+    <Project Path="tests/BubbyBeam.Core.Tests/BubbyBeam.Core.Tests.csproj" />
+  </Folder>
+</Solution>

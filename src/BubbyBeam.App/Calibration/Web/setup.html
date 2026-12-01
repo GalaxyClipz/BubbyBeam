@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>BubbyBeam calibration</title>
+<style>
+  :root { --bg:#060b16; --card:#0d1626; --line:#1d2d48; --cyan:#3fd8ff; --text:#e6f1ff; --muted:#8aa0bf; --warn:#ffcc66; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; padding:max(20px, env(safe-area-inset-top)) 18px 40px; }
+  h1 { font-size:24px; letter-spacing:.06em; margin:0 0 4px; color:var(--cyan); }
+  h2 { font-size:19px; margin:18px 0 8px; }
+  .muted { color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:14px 0; }
+  ol { padding-left:22px; margin:8px 0; } li { margin:0 0 12px; }
+  a.btn, button { display:inline-block; background:var(--cyan); color:#00131c; font-weight:600; border:0; border-radius:10px; padding:11px 16px; font-size:16px; text-decoration:none; }
+  button.ghost { background:transparent; color:var(--cyan); border:1px solid var(--cyan); }
+  code { font:12px/1.5 ui-monospace, Menlo, monospace; word-break:break-all; color:var(--muted); }
+  .warn { color:var(--warn); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>BUBBYBEAM</h1>
+<div class="muted">Calibration with your phone camera</div>
+
+<div id="checking" class="card">Checking this phone…</div>
+
+<div id="notoken" class="card" hidden>
+  <p>This page needs the code from the QR code on your PC.</p>
+  <p>Open the <b>Camera</b> app and scan the QR code shown in BubbyBeam again.</p>
+</div>
+
+<div id="setup" hidden>
+  <div class="card">
+    <h2>One-time setup on this iPhone</h2>
+    <p>Safari only lets a web page use the camera over a <b>secure</b> connection. Your PC made its own small certificate for that.</p>
+    <p class="muted">It was created on your PC, is not shared anywhere, and only works for home-network addresses (like 192.168.x.x) — it cannot be used for any real website.</p>
+  </div>
+  <div class="card">
+    <ol>
+      <li><a class="btn" id="dl" href="/bubbybeam-ca.cer">Download certificate</a><br><span class="muted">Safari asks “This website is trying to download a configuration profile” — tap <b>Allow</b>, then <b>Close</b>.</span></li>
+      <li>Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top (or <b>General › VPN &amp; Device Management</b>), then <b>Install</b>.</li>
+      <li>Open <b>Settings › General › About › Certificate Trust Settings</b> and switch on <b>{{CA_NAME}}</b>.</li>
+      <li>Come back to Safari and tap <button id="retry" type="button">Check again</button></li>
+    </ol>
+    <p id="still" class="warn" hidden>Still not trusted. Check step 3 — the switch must be on. If you reset BubbyBeam's certificate on the PC, remove the old profile and install the new one.</p>
+  </div>
+  <div class="card">
+    <div class="muted">Certificate fingerprint (SHA-256) — the same text is shown on the PC:</div>
+    <code>{{FINGERPRINT}}</code>
+    <p class="muted">You can remove it any time in Settings › General › VPN &amp; Device Management.</p>
+  </div>
+</div>
+
+<script nonce="{{NONCE}}">
+(function () {
+  "use strict";
+  var origin = "{{HTTPS_ORIGIN}}";
+  var token = new URLSearchParams(location.hash.slice(1)).get("t");
+  var tries = 0;
+  function show(id) {
+    ["checking", "notoken", "setup"].forEach(function (x) { document.getElementById(x).hidden = x !== id; });
+  }
+  function probe() {
+    var c = new AbortController();
+    var timer = setTimeout(function () { c.abort(); }, 4000);
+    // no-cors: only tells us whether a trusted TLS connection works; nothing is read.
+    return fetch(origin + "/ping?" + Date.now(), { mode: "no-cors", cache: "no-store", signal: c.signal })
+      .then(function () { clearTimeout(timer); return true; }, function () { clearTimeout(timer); return false; });
+  }
+  function go() {
+    if (!token) { show("notoken"); return; }
+    show("checking");
+    probe().then(function (ok) {
+      if (ok) { location.replace(origin + "/cam#t=" + encodeURIComponent(token)); return; }
+      show("setup");
+      document.getElementById("still").hidden = tries++ === 0;
+    });
+  }
+  document.getElementById("retry").addEventListener("click", go);
+  go();
+})();
+</script>
+</body>
+</html>

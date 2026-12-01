@@ -1,0 +1,58 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <!-- Short output paths: deep checkouts otherwise exceed Windows MAX_PATH for the test host. -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>BubbyBeam</AssemblyName>
+    <RootNamespace>BubbyBeam.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\BubbyBeam.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>BubbyBeam</Product>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <!-- P/Invoke-heavy app: these analyzers fire on intentional interop patterns.
+         WFO0003: WinForms wants DPI set via its API; this is a WPF app (WinForms only for NotifyIcon), so the manifest is the correct place. -->
+    <NoWarn>$(NoWarn);CA1401;CA1031;CA1707;CA1848;CA2101;CA1838;CA1305;CA1307;CA1310;CA1309;CA1711;CA1716;CA1720;CA1805;CA1822;CA1859;CA1860;CA1861;CA1863;CA2000;CA5392;SYSLIB1054;CA1806;CA1814;CA1819;CA1062;CA1303;CA1304;CA1311;CA1725;CA1816;WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF and WinForms both define Application, MessageBox, etc. Only WPF names are implicit. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\BubbyBeam.ico" />
+    <Resource Include="Assets\icon256.png" />
+    <EmbeddedResource Include="Calibration\Web\*.html" LogicalName="BubbyBeam.Web.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BubbyBeam.Core\BubbyBeam.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BubbyBeam.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Calibration server (Kestrel HTTPS + WebSocket), only running while the user calibrates. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <PackageReference Include="Vortice.DirectComposition" Version="3.8.3" />
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
+  </ItemGroup>
+
+</Project>
