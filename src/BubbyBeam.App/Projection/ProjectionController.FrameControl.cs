@@ -70,6 +70,7 @@ public sealed partial class ProjectionController
             else Log.Info("Control apps in frames: on.");
         }
         else if (!want && _mouseHook != IntPtr.Zero) StopFrameControl();
+        UpdateParking(want);
     }
 
     private void StopFrameControl()

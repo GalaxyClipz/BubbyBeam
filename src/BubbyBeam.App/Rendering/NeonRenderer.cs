@@ -24,7 +24,7 @@ internal sealed class NeonRenderer : IDisposable
         public Vector4 P0;      // core width px, glow px, brightness, time s
         public Vector4 P1;      // effect, speed, point count, total length
         public Vector4 Audio;   // level, bass, mid, beat
-        public Vector4 Screen;  // width, height, has "under" texture, 0
+        public Vector4 Screen;  // width, height, has "under" texture, pass (0 classic, 1 wall light, 2 core over a lit wall)
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -58,8 +58,16 @@ internal sealed class NeonRenderer : IDisposable
             float w = p0.x * (fx == 4 ? 0.8 + 0.6 * audio.y : 1);
             float core = 1 - smoothstep(w * 0.5, w * 0.5 + 1.2, best);
             float glow = p0.y > 0 ? exp(-best / max(p0.y * 0.5, 0.5)) * 0.7 + exp(-best / max(p0.y * 0.12, 0.5)) * 0.6 : 0;
-            float3 rgb = c * glow * bright + lerp(c, 1, 0.55) * core * saturate(bright);
-            float a = saturate(max(core * saturate(bright), glow * bright * 0.9));
+            int stage = (int)(screen.w + 0.5);
+            // Pass 1 (wall setups): the glow *lights* the painted wall (blend: wall * (1 + light)), so its stones,
+            // tiles and lighting show through tinted, like a real LED strip, instead of a flat haze laid over it.
+            if (stage == 1) {
+                float lit = exp(-best / max(p0.y * 0.6, 0.5)) * 1.1 + exp(-best / max(p0.y * 0.15, 0.5)) * 0.9;
+                return float4(c * lit * bright * 1.6, 0);
+            }
+            float gk = stage == 2 ? 0.22 : 1.0;      // pass 2: core plus a faint halo; the wall light does the rest
+            float3 rgb = c * glow * bright * gk + lerp(c, 1, 0.55) * core * saturate(bright);
+            float a = saturate(max(core * saturate(bright), glow * bright * 0.9 * gk));
             // Over a cut-out that is lower in the list: glow on black (that cut-out has a gap for this light).
             float cov = screen.z > 0.5 ? under.Sample(samp, p / screen.xy).r : 0;
             return float4(saturate(rgb), a + (1 - a) * cov);
@@ -74,9 +82,16 @@ internal sealed class NeonRenderer : IDisposable
     private readonly DynamicGeometry _geo;
     private static readonly int[] Quad = [0, 1, 2, 0, 2, 3];
 
+    private readonly ID3D11BlendState _lightBlend;
+
     public NeonRenderer(ID3D11Device device)
     {
         _device = device;
+        // result = wall * light + wall  (alpha untouched)
+        var bd = new BlendDescription(Blend.DestinationColor, Blend.One);
+        bd.RenderTarget[0].SourceBlendAlpha = Blend.Zero;
+        bd.RenderTarget[0].DestinationBlendAlpha = Blend.One;
+        _lightBlend = device.CreateBlendState(bd);
         _geo = new DynamicGeometry(device);
         _ps = device.CreatePixelShader(ShaderCache.Get(Hlsl, "PS", "ps_4_0"));
         _cb = device.CreateBuffer((uint)Marshal.SizeOf<NeonParams>(), BindFlags.ConstantBuffer, ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.None, 0);
@@ -92,9 +107,12 @@ internal sealed class NeonRenderer : IDisposable
     }
 
     /// <summary>Draws every neon light. The caller has set the vertex shader, layout and blend state.</summary>
+    /// <param name="litWall">An opaque painted wall is under the lights: the glow lights it up (two passes) and
+    /// <paramref name="overBlend"/> is restored for the core line. Otherwise (desktop shows through) the classic glow.</param>
     public void Draw(ID3D11DeviceContext ctx, IReadOnlyList<Mask> lights, int w, int h, double timeSeconds, AudioLevels audio,
-        Func<Mask, ID3D11ShaderResourceView?>? under = null)
+        Func<Mask, ID3D11ShaderResourceView?>? under = null, bool litWall = false, ID3D11BlendState? overBlend = null)
     {
+        if (overBlend == null) litWall = false;
         var keep = new HashSet<Guid>();
         foreach (var m in lights)
         {
@@ -129,11 +147,21 @@ internal sealed class NeonRenderer : IDisposable
             Vertex V(double x, double y) => new() { X = (float)(x / w * 2 - 1), Y = (float)(1 - y / h * 2), U = (float)x, V = (float)y };
             var verts = new[] { V(x0, y0), V(x1, y0), V(x1, y1), V(x0, y1) };
             _geo.Bind<Vertex>(ctx, verts, Quad);
+            if (litWall)
+            {
+                prm.Screen.W = 1;
+                ctx.UpdateSubresource(in prm, _cb);
+                ctx.OMSetBlendState(_lightBlend);
+                ctx.DrawIndexed(6, 0, 0);
+                ctx.OMSetBlendState(overBlend);
+                prm.Screen.W = 2;
+                ctx.UpdateSubresource(in prm, _cb);
+            }
             ctx.DrawIndexed(6, 0, 0);
             Draws++;
         }
         foreach (var gone in _paths.Keys.Where(k => !keep.Contains(k)).ToList()) _paths.Remove(gone);
     }
 
-    public void Dispose() { _geo.Dispose(); _cbPts.Dispose(); _cb.Dispose(); _ps.Dispose(); }
+    public void Dispose() { _lightBlend.Dispose(); _geo.Dispose(); _cbPts.Dispose(); _cb.Dispose(); _ps.Dispose(); }
 }

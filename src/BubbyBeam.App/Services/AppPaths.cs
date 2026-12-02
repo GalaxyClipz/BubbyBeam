@@ -15,6 +15,7 @@ public static class AppPaths
 
     public static string Profiles => Path.Combine(Root, "profiles");
     public static string Logs => Path.Combine(Root, "logs");
+    public static string Backups => Path.Combine(Root, "backups");
     public static string SettingsFile => Path.Combine(Root, "settings.json");
 
     public static string InstanceKey { get; } =

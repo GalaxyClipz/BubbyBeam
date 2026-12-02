@@ -78,8 +78,15 @@ public sealed class SurfaceRenderWindow : IDisposable
             float2 t = crop.xy + i.uv * (1.0 - crop.xy - crop.zw);
             float4 c = SampleHQ(content, samp, t);
             float m = useMask > 0.5 ? shapeMask.Sample(samp, i.uv).r : 1.0;
+            if (pad.x > 0.5) {
+                // No MSAA (see-through modes): fade the last pixel inside each edge by its distance to the edge.
+                float2 fw = max(fwidth(i.uv), 1e-6);
+                float2 dd = min(i.uv, 1 - i.uv) / fw;
+                m *= saturate(min(dd.x, dd.y) + 0.5);
+            }
             return c * (m * opacity); // premultiplied in, premultiplied out
         }
+
         """;
 
     private sealed class Tex(ID3D11Texture2D texture, ID3D11ShaderResourceView view, long bytes) : IDisposable
@@ -127,6 +134,44 @@ public sealed class SurfaceRenderWindow : IDisposable
     private ID3D11DeviceContext? _context;
     private IDXGISwapChain1? _swapChain;
     private ID3D11RenderTargetView? _rtv;
+    // MSAA target (8x or 4x): everything is drawn here and resolved into the back buffer, so slanted edges of angled
+    // screens and frames are smooth instead of stair-stepped. Null when the GPU can't do it (then draw direct).
+    private ID3D11Texture2D? _msaaTex;
+    private ID3D11RenderTargetView? _msaaRtv;
+    // MSAA is used only while an opaque painted wall fills the screen. With MSAA on, the see-through parts of
+    // this composition swap chain showed as solid black (measured: DWM, even though the buffer read back as
+    // transparent), which hid the desktop in Desktop Mapping / Hybrid (1.0.2 bug). Those modes smooth edges in
+    // the shaders instead (edgeAA below, and the frame shader's sub-sampling).
+    private bool _msaaOn;
+    private ID3D11RenderTargetView DrawRtv => _msaaOn ? _msaaRtv! : _rtv!;
+    /// <summary>MSAA sample count in use (1 = off). Tests, diagnostics.</summary>
+    public int Samples { get; private set; } = 1;
+
+    private void CreateMsaa()
+    {
+        _msaaRtv?.Dispose(); _msaaTex?.Dispose(); _msaaRtv = null; _msaaTex = null; Samples = 1;
+        try
+        {
+            // 8x where the GPU has it (projector-size targets are small, so it is cheap), else 4x.
+            // BUBBYBEAM_MSAA=0 turns it off (diagnostics).
+            var env = Environment.GetEnvironmentVariable("BUBBYBEAM_MSAA");
+            if (env == "0") return;
+            uint n = uint.TryParse(env, out var forced) && forced is 2 or 4 or 8 ? forced
+                   : _device!.CheckMultisampleQualityLevels(Format.B8G8R8A8_UNorm, 8) > 0 ? 8u
+                   : _device!.CheckMultisampleQualityLevels(Format.B8G8R8A8_UNorm, 4) > 0 ? 4u : 0u;
+            if (n == 0) return;
+            _msaaTex = _device!.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)_display.Width, (uint)_display.Height, 1, 1,
+                BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None, n, 0, ResourceOptionFlags.None));
+            _msaaRtv = _device.CreateRenderTargetView(_msaaTex);
+            Samples = (int)n;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"MSAA off: {ex.Message}");
+            _msaaRtv?.Dispose(); _msaaTex?.Dispose(); _msaaRtv = null; _msaaTex = null;
+            Samples = 1;
+        }
+    }
     private IDCompositionDevice? _dcomp;
     private IDCompositionTarget? _target;
     private IDCompositionVisual? _visual;
@@ -192,6 +237,9 @@ public sealed class SurfaceRenderWindow : IDisposable
     public SurfaceRenderWindow(DisplayInfo display, bool excludeFromCapture = true)
     {
         _display = display;
+        // BUBBYBEAM_CAPTURABLE=1: let screenshots see the projected picture (diagnostics; off by default so
+        // BubbyBeam never captures its own output).
+        if (Environment.GetEnvironmentVariable("BUBBYBEAM_CAPTURABLE") == "1") excludeFromCapture = false;
         _excludeFromCapture = excludeFromCapture;
         // Created with raw CreateWindowEx: WS_EX_LAYERED must be given at creation together with
         // WS_EX_NOREDIRECTIONBITMAP (Windows refuses to add it later, and WPF's HwndSource strips it),
@@ -268,8 +316,8 @@ public sealed class SurfaceRenderWindow : IDisposable
         {
             _rtv?.Dispose();
             _swapChain.ResizeBuffers(2, (uint)d.Width, (uint)d.Height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
-            using var back = _swapChain.GetBuffer<ID3D11Texture2D>(0);
-            _rtv = _device!.CreateRenderTargetView(back);
+            using (var back = _swapChain.GetBuffer<ID3D11Texture2D>(0)) _rtv = _device!.CreateRenderTargetView(back);
+            CreateMsaa();
         }
     }
 
@@ -307,6 +355,7 @@ public sealed class SurfaceRenderWindow : IDisposable
         };
         _swapChain = factory.CreateSwapChainForComposition(_device, desc, null);
         using (var back = _swapChain.GetBuffer<ID3D11Texture2D>(0)) _rtv = _device.CreateRenderTargetView(back);
+        CreateMsaa();
 
         _dcomp = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgiDevice);
         _dcomp.CreateTargetForHwnd(Handle, true, out _target).CheckError();
@@ -318,6 +367,7 @@ public sealed class SurfaceRenderWindow : IDisposable
         var vsCode = VsBytecode;
         _vs = _device.CreateVertexShader(vsCode);
         _ps = _device.CreatePixelShader(PsBytecode);
+
         _layout = _device.CreateInputLayout(
             [new InputElementDescription("POSITION", 0, Format.R32G32_Float, 0, 0), new InputElementDescription("TEXCOORD", 0, Format.R32G32_Float, 8, 0)],
             vsCode);
@@ -333,7 +383,7 @@ public sealed class SurfaceRenderWindow : IDisposable
         var dispatcher = Dispatcher.CurrentDispatcher;
         _studio = new WallRenderer(_device, () => dispatcher.BeginInvoke(() =>
         {
-            if (!_disposed && _context != null && _lastScene.DrawWall) Render(_lastSurfaces, _lastSources, _lastScene);
+            if (!_disposed && _context != null && _lastScene.DrawWall) Render(_lastSurfaces, _lastSources, _lastScene, _lastLights, _allMasks);   // keep the neon lights
         }));
         Clear();
     }
@@ -354,6 +404,7 @@ public sealed class SurfaceRenderWindow : IDisposable
         _under.Clear();
         _cb?.Dispose(); _raster?.Dispose(); _blend?.Dispose(); _sampler?.Dispose(); _layout?.Dispose(); _ps?.Dispose(); _vs?.Dispose();
         _visual?.Dispose(); _target?.Dispose(); _dcomp?.Dispose();
+        _msaaRtv?.Dispose(); _msaaTex?.Dispose(); _msaaRtv = null; _msaaTex = null;
         _rtv?.Dispose(); _swapChain?.Dispose();
         _context?.ClearState(); _context?.Flush(); _context?.Dispose(); _device?.Dispose();
         _cb = null; _raster = null; _blend = null; _sampler = null; _layout = null; _ps = null; _vs = null;
@@ -417,9 +468,10 @@ public sealed class SurfaceRenderWindow : IDisposable
         var scene = _lastScene;
         LastError = null;
         var ctx = _context!;
+        _msaaOn = _msaaRtv != null && scene.DrawWall && scene.WallOpacity >= 0.99;
         SetPipeline(ctx);
-        ctx.ClearRenderTargetView(_rtv!, new Color4(0, 0, 0, 0));
-        if (scene.DrawWall && scene.WallOpacity > 0) _studio!.DrawWall(ctx, scene, _rtv!, _display.Width, _display.Height, _wallScale);
+        ctx.ClearRenderTargetView(DrawRtv, new Color4(0, 0, 0, 0));
+        if (scene.DrawWall && scene.WallOpacity > 0) _studio!.DrawWall(ctx, scene, DrawRtv, _display.Width, _display.Height, _wallScale);
         RenderSurfaces(ctx, surfaces, sources, scene);
     }
 
@@ -428,7 +480,7 @@ public sealed class SurfaceRenderWindow : IDisposable
 
     private void SetPipeline(ID3D11DeviceContext ctx)
     {
-        ctx.OMSetRenderTargets(_rtv!);
+        ctx.OMSetRenderTargets(DrawRtv);
         ctx.RSSetViewport(0, 0, _display.Width, _display.Height);
         ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
         ctx.IASetInputLayout(_layout);
@@ -487,7 +539,7 @@ public sealed class SurfaceRenderWindow : IDisposable
             for (int i = 0; i < verts.Length; i++)
                 verts[i] = new Vertex { X = (float)(mesh.Positions[i].X * 2 - 1), Y = (float)(1 - mesh.Positions[i].Y * 2), U = (float)mesh.Uvs[i].X, V = (float)mesh.Uvs[i].Y };
             var c = s.Crop.Sanitized();
-            var prm = new Params { CropL = (float)c.Left, CropT = (float)c.Top, CropR = (float)c.Right, CropB = (float)c.Bottom, Opacity = (float)s.Opacity, UseMask = mask != null ? 1 : 0 };
+            var prm = new Params { CropL = (float)c.Left, CropT = (float)c.Top, CropR = (float)c.Right, CropB = (float)c.Bottom, Opacity = (float)s.Opacity, UseMask = mask != null ? 1 : 0, Pad0 = _msaaOn ? 0 : 1 };
             ctx.UpdateSubresource(in prm, _cb!);
             _geo!.Bind<Vertex>(ctx, verts, mesh.Indices);
             ctx.PSSetShaderResource(0, view);
@@ -499,7 +551,9 @@ public sealed class SurfaceRenderWindow : IDisposable
         _animLights = false;
         if (_lastLights.Count > 0 && _neon != null)
         {
-            _neon.Draw(ctx, _lastLights, _display.Width, _display.Height, _frameClock.Elapsed.TotalSeconds, Services.AudioMonitor.Levels, UnderCoverage);
+            bool litWall = _lastScene.DrawWall && _lastScene.WallOpacity >= 0.99;
+            _neon.Draw(ctx, _lastLights, _display.Width, _display.Height, _frameClock.Elapsed.TotalSeconds, Services.AudioMonitor.Levels, UnderCoverage,
+                litWall, _blend);
             _animLights = _lastLights.Any(l => l.Neon?.IsAnimated == true);
         }
 
@@ -511,6 +565,11 @@ public sealed class SurfaceRenderWindow : IDisposable
         else _tick.Stop();
 
         // Sync interval 0: DWM composes this window anyway; waiting for vblank would stall the UI thread.
+        if (_msaaOn)
+        {
+            using var back = _swapChain!.GetBuffer<ID3D11Texture2D>(0);
+            ctx.ResolveSubresource(back, 0, _msaaTex!, 0, Format.B8G8R8A8_UNorm);
+        }
         _swapChain!.Present(0, PresentFlags.None).CheckError();
         RenderCount++;
         LastRenderMs = sw.Elapsed.TotalMilliseconds;

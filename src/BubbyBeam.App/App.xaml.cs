@@ -70,6 +70,16 @@ public partial class App : Application
         }
 
         _instanceMutex = new Mutex(true, AppPaths.MutexName, out bool first);
+        if (!first && args.Contains(SessionGuard.RelaunchArg))
+        {
+            // Started by the copy that Windows asked to close: wait for it to finish exiting.
+            for (int i = 0; i < 60 && !first; i++)
+            {
+                Thread.Sleep(500);
+                try { first = _instanceMutex.WaitOne(0); }
+                catch (AbandonedMutexException) { first = true; }
+            }
+        }
         if (!first)
         {
             if (EventWaitHandle.TryOpenExisting(AppPaths.ShowEventName, out var ev)) { ev.Set(); ev.Dispose(); }
@@ -92,6 +102,15 @@ public partial class App : Application
         // Recovery from interrupted runs (crash, kill, power loss) — see RunMarker.
         _marker = new RunMarker(System.IO.Path.Combine(AppPaths.Root, "running.json"));
         _ = Task.Run(() => BubbyBeam.App.Rendering.ShaderCache.Prune());   // old shader versions left after an update
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var snap = ProfileBackups.SnapshotToday(AppPaths.Profiles, AppPaths.Backups, DateTime.Now);
+                if (snap != null) Log.Info($"Profiles backed up to {snap}");
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Log.Warn("Profile backup failed: " + ex.Message); }
+        });
         var prev = _marker.Begin(DateTimeOffset.UtcNow);
         if (!prev.EndedCleanly) Log.Warn($"Previous run did not exit cleanly (quick failures in a row: {prev.QuickFailures}).");
         if (prev.SafeStart)
@@ -102,7 +121,7 @@ public partial class App : Application
         var started = DateTimeOffset.UtcNow;
         _stableTimer = new DispatcherTimer(RunMarker.StableAfter, DispatcherPriority.Background, (_, _) => { _stableTimer?.Stop(); _marker?.MarkStable(started); }, Dispatcher);
         _stableTimer.Start();
-        SessionEnding += (_, _) => { Log.Info("Windows is signing out / shutting down."); ExitApplication(); };
+        SessionGuard.Install(this);
 
         _displays = new DisplayService(Dispatcher);
         Controller = new ProjectionController(Dispatcher, _displays, new ProfileStore(AppPaths.Profiles), new SettingsStore(AppPaths.SettingsFile));
@@ -136,24 +155,25 @@ public partial class App : Application
         Log.Info("Exit requested; shutting down.");
         try
         {
-            _stableTimer?.Stop();
-            Calibration.CalibrationSession.StopAll(TimeSpan.FromSeconds(3));
-            _main?.CloseForExit();
-            _main = null;
-            Controller?.Dispose();
-            _hotkeys?.Dispose();
-            _tray?.Dispose();
-            _displays?.Dispose();
-            Rendering.MediaFoundationRuntime.Shutdown();
-            _showWait?.Unregister(null);
-            _exitWait?.Unregister(null);
-            _showEvent?.Dispose();
-            _exitEvent?.Dispose();
-            foreach (Window w in Windows.Cast<Window>().ToList()) w.Close();
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Error during shutdown (continuing)", ex);
+            // Each step on its own: one failing step must not skip the rest (or the profile save).
+            Step("timers", () => _stableTimer?.Stop());
+            Step("save", () => Controller?.SaveNow());
+            Step("calibration", () => Calibration.CalibrationSession.StopAll(TimeSpan.FromSeconds(3)));
+            Step("editor", () => { _main?.CloseForExit(); _main = null; });
+            Step("projection", () => Controller?.Dispose());
+            Step("hotkeys", () => _hotkeys?.Dispose());
+            Step("tray", () => _tray?.Dispose());
+            Step("displays", () => _displays?.Dispose());
+            Step("media", Rendering.MediaFoundationRuntime.Shutdown);
+            Step("events", () =>
+            {
+                _showWait?.Unregister(null);
+                _exitWait?.Unregister(null);
+                _showEvent?.Dispose();
+                _exitEvent?.Dispose();
+            });
+            Step("windows", () => { foreach (Window w in Windows.Cast<Window>().ToList()) w.Close(); });
+            SessionGuard.Uninstall();
         }
         finally
         {
@@ -163,6 +183,12 @@ public partial class App : Application
             Log.Info("Shutdown complete.");
             Shutdown(0);
         }
+    }
+
+    private static void Step(string what, Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { Log.Error($"Error during shutdown ({what}); continuing", ex); }
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

@@ -83,6 +83,14 @@ The tray menu has the same switch. A red bar in the window reminds you while it 
 
 **Profiles** keeps one setup per room or arrangement. *Duplicate* makes a copy to experiment with.
 
+Every day BubbyBeam starts, it copies your profiles to `%LocalAppData%\BubbyBeam\backups\<date>` (the last 14 days
+are kept). To get an older version back, close BubbyBeam and copy that day's `.json` file into
+`%LocalAppData%\BubbyBeam\profiles`. Uninstalling keeps profiles, pictures, backups and settings unless you tick
+*Also delete my profiles and settings* and confirm.
+
+If Windows or an installer asks running apps to close, BubbyBeam saves first. If it was only an installer (you stay
+signed in), BubbyBeam starts itself again in the tray. If the sign-out is cancelled, it keeps running.
+
 ## Decorate the wall (Wall Illusion Studio)
 
 1. Open **Wall Illusion Studio** and choose a mode: **Wall Illusion** (a rendered wall fills the projector) or
@@ -103,6 +111,9 @@ The tray menu has the same switch. A red bar in the window reminds you while it 
    not solid then. Click inside a frame to type in it; click anywhere else to type normally again. Scrolling works
    with the wheel; if the real window is covered by others, it scrolls with arrow keys instead. Most apps work
    (Firefox, Explorer, many others); a few ignore clicks that don't come from the real screen.
+   While this is on, framed apps are moved just past a corner of the projector screen (only a few pixels stay on
+   it) so Discord, Chrome and other Chromium apps keep drawing and taking clicks even when other windows would
+   cover them. They go back where they were when projection stops.
 9. **Make a small window sharp:** under a framed app press **Sharp: fit app to frame**. The real window is resized to
    the frame's size on the projector so it draws its text for that size (nothing is shrunk). **Undo size** puts it back.
 

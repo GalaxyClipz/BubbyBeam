@@ -48,9 +48,8 @@ internal sealed class WallRenderer : IDisposable
         // High-quality shrink for windows/pictures shown much smaller than their source: 4 rotated-grid sub-samples
         // from one mip level finer than plain trilinear (sharper, less mush), then a light unsharp mask against the
         // next coarser level so small text keeps its edges on a low-resolution projector.
-        float4 SampleHQ(Texture2D t, SamplerState s, float2 uv)
+        float4 SampleHQG(Texture2D t, SamplerState s, float2 uv, float2 dx, float2 dy)
         {
-            float2 dx = ddx(uv), dy = ddy(uv);
             float2 hx = dx * 0.5, hy = dy * 0.5;
             float4 s0 = t.SampleGrad(s, uv + dx * 0.125 + dy * 0.375, hx, hy);
             float4 s1 = t.SampleGrad(s, uv + dx * 0.375 - dy * 0.125, hx, hy);
@@ -71,6 +70,7 @@ internal sealed class WallRenderer : IDisposable
             }
             return c;
         }
+        float4 SampleHQ(Texture2D t, SamplerState s, float2 uv) { return SampleHQG(t, s, uv, ddx(uv), ddy(uv)); }
         struct PSIn { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
         float hash(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
@@ -211,9 +211,11 @@ internal sealed class WallRenderer : IDisposable
             return c * frameB.w;
         }
 
-        float4 PS_Frame(PSIn i) : SV_Target
+        // Screen-space gradients of the frame uv, set once per pixel by PS_Frame (FrameAt runs per sub-sample).
+        static float2 gDX, gDY;
+        float4 FrameAt(float2 uv)
         {
-            float2 uv = i.uv; int style = (int)(frameA.x + 0.5); float lit = misc.w; float3 lc = lightColor();
+            int style = (int)(frameA.x + 0.5); float lit = misc.w; float3 lc = lightColor();
             float3 L = normalize(float3(-light.x, -light.y, 1.0));
             float3 Hh = normalize(L + float3(0, 0, 1));
             if (style == 7) {
@@ -225,7 +227,7 @@ internal sealed class WallRenderer : IDisposable
             }
             if (uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1) {
                 float4 c = 0;
-                if (matColor.w > 0.5) { float2 t = crop.xy + uv * (1.0 - crop.xy - crop.zw); c = SampleHQ(content, samp, t); }
+                if (matColor.w > 0.5) { float2 k = 1.0 - crop.xy - crop.zw; c = SampleHQG(content, samp, crop.xy + uv * k, gDX * k, gDY * k); }
                 if (style == 6 && lit > 0.5) { float ed = min(min(uv.x, 1 - uv.x), min(uv.y, 1 - uv.y)); c.rgb *= lerp(0.78, 1, smoothstep(0, 0.025, ed)); }
                 if (frameB.y > 0.5) {
                     float k = frac(uv.x * 0.7 - uv.y * 0.9 + 0.15);
@@ -274,6 +276,23 @@ internal sealed class WallRenderer : IDisposable
             }
             col *= lerp(0.55, 1, smoothstep(0.0, 0.06, t)) * lerp(0.6, 1, smoothstep(1.0, 0.94, t));
             return float4(saturate(col * lc), 1) * frameB.w;
+        }
+
+        // The frame's edges (picture -> mat -> moulding -> wall) are cuts inside this shader, not triangle
+        // edges, so MSAA does not smooth them and they stair-step and crawl on a low-res projector when the
+        // frame moves. Pixels near an edge are shaded at 8 sub-pixel spots and averaged (analytic-quality AA).
+        // Pixels well inside the picture take one sample.
+        float4 PS_Frame(PSIn i) : SV_Target
+        {
+            gDX = ddx(i.uv); gDY = ddy(i.uv);
+            float2 foot = abs(gDX) + abs(gDY);
+            float2 uv = i.uv;
+            if (all(uv - foot > 0) && all(uv + foot < 1)) return FrameAt(uv);
+            static const float2 o[8] = { float2(-0.4375, -0.0625), float2(-0.3125, 0.3125), float2(-0.1875, -0.3125), float2(-0.0625, 0.1875),
+                                         float2(0.0625, -0.4375), float2(0.1875, 0.4375), float2(0.3125, -0.1875), float2(0.4375, 0.0625) };
+            float4 c = 0;
+            [unroll] for (int k = 0; k < 8; k++) c += FrameAt(uv + gDX * o[k].x + gDY * o[k].y);
+            return c * 0.125;
         }
         """;
 
@@ -441,7 +460,13 @@ internal sealed class WallRenderer : IDisposable
         p.Crop = new Vector4((float)c.Left, (float)c.Top, (float)c.Right, (float)c.Bottom);
         ctx.PSSetShader(_psFrame);
         ctx.PSSetShaderResource(0, content ?? fallback);
-        Draw(ctx, p, Mesh(s, -bu, -bv, 1 + bu, 1 + bv));
+        // 2 px of extra mesh outside the moulding, so the shader's edge sub-sampling also smooths the outer edge
+        // (that edge is otherwise a triangle edge, smooth only under MSAA).
+        var k = s.Corners;
+        double Len(Vec2 a, Vec2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) * w * w + (a.Y - b.Y) * (a.Y - b.Y) * h * h);
+        double pw = Math.Max(8, (Len(k[0], k[1]) + Len(k[3], k[2])) / 2), ph = Math.Max(8, (Len(k[0], k[3]) + Len(k[1], k[2])) / 2);
+        double pu = 2 / pw, pv = 2 / ph;
+        Draw(ctx, p, Mesh(s, -bu - pu, -bv - pv, 1 + bu + pu, 1 + bv + pv));
     }
 
     private static (Vec2[] Pos, Vec2[] Uv, int[] Idx) FullScreen() =>

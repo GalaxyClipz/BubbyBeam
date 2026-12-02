@@ -34,13 +34,15 @@ static class Setup
         Application.SetCompatibleTextRenderingDefault(false);
         try
         {
-            if (args.Length >= 2 && args[0] == "/uninstall-now") return UninstallNow(args[1], args.Length > 2 && args[2] == "/purge");
+            if (args.Length >= 2 && args[0] == "/uninstall-now")
+                return UninstallNow(args[1], Array.IndexOf(args, "/purge") >= 2, Array.IndexOf(args, "/quiet") >= 2);
             bool silent = Array.IndexOf(args, "/silent") >= 0;
             using (var payload = Resource("payload.zip"))
             {
                 if (payload == null) return AskUninstall();
             }
-            if (silent) { Install(true, false, null); return 0; }
+            // Silent (updates): keep the desktop shortcut the user already has, add none otherwise.
+            if (silent) { Install(true, File.Exists(DesktopLink), null); return 0; }
             Application.Run(new SetupForm());
             return 0;
         }
@@ -159,6 +161,10 @@ static class Setup
             f.Controls.AddRange(new Control[] { lbl, purge, ok, cancel });
             f.AcceptButton = ok; f.CancelButton = cancel;
             if (f.ShowDialog() != DialogResult.OK) return 0;
+            if (purge.Checked && MessageBox.Show("This permanently deletes your profiles, pictures, backups and settings in\n" + DataDir +
+                    "\n\nThey cannot be brought back. Delete them?", AppName + " Uninstall", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                purge.Checked = false;
             // Run from a temp copy so the install folder (with this exe in it) can be deleted.
             string tmp = Path.Combine(Path.GetTempPath(), "BubbyBeam-uninstall.exe");
             File.Copy(Assembly.GetExecutingAssembly().Location, tmp, true);
@@ -167,20 +173,35 @@ static class Setup
         }
     }
 
-    static int UninstallNow(string dir, bool purge)
+    static int UninstallNow(string dir, bool purge, bool quiet)
     {
         CloseRunningApp();
         Thread.Sleep(500);
-        if (Path.GetFullPath(dir).TrimEnd('\\').Equals(InstallDir, StringComparison.OrdinalIgnoreCase))
-            for (int i = 0; i < 5 && Directory.Exists(dir); i++) { try { Directory.Delete(dir, true); } catch { Thread.Sleep(600); } }
+        bool ours = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar).Equals(InstallDir, StringComparison.OrdinalIgnoreCase);
+        if (ours)
+            for (int i = 0; i < 10 && Directory.Exists(dir); i++) { try { Directory.Delete(dir, true); } catch { Thread.Sleep(600); } }
+        bool leftOver = ours && Directory.Exists(dir);
         TryDelete(StartMenuLink);
         TryDelete(DesktopLink);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
         using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
             if (run != null && run.GetValue(AppName) != null) run.DeleteValue(AppName, false);
         if (purge) { try { Directory.Delete(DataDir, true); } catch { } }
-        MessageBox.Show("BubbyBeam was removed." + (purge ? "" : "\nYour profiles and settings were kept in " + DataDir + "."), AppName + " Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        return 0;
+        else
+        {
+            // Only throw away what BubbyBeam rebuilds by itself; profiles, pictures, backups, settings and logs stay.
+            string cache = Path.Combine(DataDir, "cache");
+            for (int i = 0; i < 5 && Directory.Exists(cache); i++) { try { Directory.Delete(cache, true); } catch { Thread.Sleep(500); } }
+            TryDelete(Path.Combine(DataDir, "running.json"));
+        }
+        // When run from the temp copy, remove that copy a few seconds after this exits.
+        string self = Assembly.GetExecutingAssembly().Location;
+        if (self.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
+            try { Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul & del /f /q \"" + self + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden }); } catch { }
+        string msg = "BubbyBeam was removed." + (purge ? "" : "\nYour profiles and settings were kept in " + DataDir + ".");
+        if (leftOver) msg += "\n\nSome files in " + dir + " were in use and could not be removed. Restart the PC and delete that folder.";
+        if (!quiet) MessageBox.Show(msg, AppName + " Uninstall", MessageBoxButtons.OK, leftOver ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        return leftOver ? 2 : 0;
     }
 
     sealed class SetupForm : Form

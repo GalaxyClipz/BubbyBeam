@@ -12,6 +12,12 @@
   Diagnostics say so; the tray menu switch always works.
 - **Content is hidden from screenshots/screen recording** on purpose (`WDA_EXCLUDEFROMCAPTURE`), so BubbyBeam
   never captures its own output (needed for live-window capture in M3b). The projector shows it normally.
+  For checking the projected picture, start BubbyBeam with the environment variable `BUBBYBEAM_CAPTURABLE=1`.
+- **Edge smoothing:** 8x MSAA (4x on older GPUs) is used only when a painted wall covers the whole projector. In
+  Desktop Mapping and Hybrid the screen must stay see-through, and on the development PC MSAA made those parts
+  show as solid black, so there edges are smoothed in the shaders instead (slightly softer on straight-on edges).
+- **Parking framed apps** needs a projector-screen corner with no other monitor beyond it. If monitors surround
+  the projector on every side, framed apps are placed on the projector screen itself and cover its desktop there.
 - The editor's content preview is drawn by WPF from small triangles; very faint seams can appear in the *preview*.
   The projector output (GPU) has none — verified by pixel tests.
 - **Live app windows** are display-only: clicks on the projected copy do not reach the app. Windows that use
@@ -72,6 +78,8 @@
   set as a separate default) is followed only if it is the default output. Only loudness bands are used.
 - **Neon** follows cut-out outlines (up to 128 points per outline after simplification). The glow is drawn under
   the cut-out window, so the inner half is hidden by the black cut-out — on purpose. "Light only" shapes do not block.
+  Over a painted wall the glow lights the wall (its pattern shows through, tinted); over the desktop it is drawn
+  as a soft colour haze, because the desktop picture underneath cannot be read.
 - **Control apps in frames** (0.9.0) sends normal window messages (no code is put into the other app) through
   low-level mouse/keyboard hooks that exist only while it is on and a live window is projected. Some apps ignore
   such messages (games, some Electron/Chrome views, anything running as administrator). Typing: printable keys,

@@ -191,8 +191,12 @@ public sealed class WindowCaptureSource : IDynamicSource
     private void StopCapture()
     {
         if (_item != null) _item.Closed -= OnItemClosed;
-        _session?.Dispose(); _session = null;
-        _pool?.Dispose(); _pool = null;
+        // Dispose can fail with RPC_E_CANTCALLOUT_ININPUTSYNCCALL when Windows is ending the session;
+        // that must never stop the rest of the shutdown.
+        try { _session?.Dispose(); } catch (COMException) { }
+        _session = null;
+        try { _pool?.Dispose(); } catch (COMException) { }
+        _pool = null;
         _item = null;
     }
 

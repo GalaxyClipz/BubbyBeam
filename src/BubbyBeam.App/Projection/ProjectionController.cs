@@ -678,6 +678,7 @@ public sealed partial class ProjectionController : IDisposable
         FlushSave();
         _disposed = true;
         _autosave.Stop();
+        UpdateParking(false);    // framed apps go back where they were
         Displays.DisplaysChanged -= OnDisplaysChanged;
         CloseOverlay();
     }
